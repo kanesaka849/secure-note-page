@@ -40,6 +40,7 @@ SCHOOL_FILE        = os.path.join(INPUT_DIR, "mail_school_agniyoga.json")
 UNIFIED_MAIL_FILE = os.path.join(INPUT_DIR, "mail_unified.json")
 CALENDAR_FILE = os.path.join(INPUT_DIR, "calendar_events.json")
 ADVICE_STORE_FILE = os.path.join(REPO_DIR, "advice_store.enc")
+AI_MODE_FILE = os.path.join(REPO_DIR, "ci_trigger", "ai_mode.json")  # 🤖 API AI オン/オフ（ダッシュボードのボタンで切替）
 
 
 def _load_advice_store():
@@ -896,6 +897,8 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
   header { background: #2c3e50; color: white; padding: 14px 20px; display: flex; flex-direction: column; gap: 10px; }
   header h1 { font-size: 16px; font-weight: bold; white-space: normal; word-break: break-word; }
   .header-buttons { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .btn-header.api-ai-on { background: #15803d; border-color: #22c55e; }
+  .btn-header.api-ai-off { background: #4b5563; border-color: #9ca3af; }
   .btn-header { padding: 8px 14px; font-size: 12px; font-weight: bold; background: #34495e; color: white; border: 1px solid #5d6d7b; border-radius: 6px; cursor: pointer; transition: background 0.2s; text-decoration: none; display: inline-block; }
   .btn-header:hover { background: #455a64; }
   header .updated { font-size: 11px; color: #b2bec3; }
@@ -1102,6 +1105,26 @@ async function reflectMail(){
     btn.textContent=(r.status===200||r.status===201)?'✅ 反映開始（数分後に自動更新）':`⚠️ 失敗（${r.status}）`;
   }catch(e){btn.textContent='⚠️ エラー';}
   setTimeout(function(){btn.disabled=false;btn.textContent='🔄 メール反映';},10000);
+}
+// 🤖 API AI オン/オフ：ci_trigger/ai_mode.json をコミット（push起動でreflect-mailが走り、次回から反映）
+// オン＝Anthropic API（従量課金）で自動仕分け／オフ＝未判定は金坂PCの /mail-check（定額プラン）で仕分け
+async function toggleApiAi(){
+  const btn=document.getElementById('api-ai-btn');
+  if(!GH_TOKEN){alert('GitHubトークンが設定されていません');return;}
+  const path='ci_trigger/ai_mode.json';
+  btn.disabled=true;const prev=btn.textContent;btn.textContent='⏳ 切替中…';
+  try{
+    let sha=null,cur=false;
+    try{const g=await fetch(`https://api.github.com/repos/${GH_REPO}/contents/${path}`,{headers:{'Authorization':`token ${GH_TOKEN}`,'Accept':'application/vnd.github.v3+json'},cache:'no-store'});if(g.ok){const d=await g.json();sha=d.sha;try{cur=!!JSON.parse(atob(d.content.replace(/\\n/g,''))).api_ai;}catch(e){}}}catch(e){}
+    const next=!cur;
+    if(next&&!confirm('API AIをオンにします。\\n新着メールをAnthropic API（従量課金）で自動仕分けします。\\nよろしいですか？')){btn.disabled=false;btn.textContent=prev;return;}
+    const body={message:`set api_ai=${next} (dashboard button)`,content:btoa(JSON.stringify({api_ai:next,changed:new Date().toISOString()}))};
+    if(sha)body.sha=sha;
+    const r=await fetch(`https://api.github.com/repos/${GH_REPO}/contents/${path}`,{method:'PUT',headers:{'Authorization':`token ${GH_TOKEN}`,'Content-Type':'application/json','Accept':'application/vnd.github.v3+json'},body:JSON.stringify(body)});
+    if(r.status===200||r.status===201){btn.textContent=next?'🤖 API AI：オン':'🤖 API AI：オフ';btn.className='btn-header '+(next?'api-ai-on':'api-ai-off');}
+    else{btn.textContent=`⚠️ 失敗（${r.status}）`;setTimeout(function(){btn.textContent=prev;},5000);}
+  }catch(e){btn.textContent='⚠️ エラー';setTimeout(function(){btn.textContent=prev;},5000);}
+  btn.disabled=false;
 }
 async function loadApiCost(){
   try{
@@ -1620,6 +1643,7 @@ function fallbackCopy(text,done){
   <h1>📋 金坂 タスク管理ダッシュボード</h1>
   <div class="header-buttons">
     <button class="btn-header" id="reflect-mail-btn" onclick="reflectMail()" title="GitHub Actionsでメール反映を実行">🔄 メール反映</button>
+    <button class="btn-header ###API_AI_CLASS###" id="api-ai-btn" onclick="toggleApiAi()" title="オン＝新着メールをAnthropic API（従量課金）で自動仕分け／オフ＝未判定は金坂PCで /mail-check を実行して仕分け（定額プラン）">###API_AI_LABEL###</button>
     <a class="btn-header" href="kanesaka-task-history.html" title="完了したタスクの履歴">📋 完了履歴</a>
     <a class="btn-header" href="kanesaka-mail-rules.html" title="送信元ルール・AI判断ロジックを確認">🔍 判定ルール</a>
     <button class="btn-header" onclick="top.location.href=top.location.pathname+'?_='+Date.now()" title="最新の状態に再読み込み（F5相当・キャッシュ回避）">🔃 更新</button>
@@ -2464,6 +2488,13 @@ kpi_note   = judgment.get('kpi_note', '')
 # ※このファイルは「メール反映」ボタン（ci_fetch_and_judge.py）が更新する。
 #   ローカルでrebuild_all.pyを実行してもここでは再取得しない
 #   （手元の古いコピーでライブのAI判定済みデータを上書きしないため）。
+api_ai_on = False
+try:
+    with open(AI_MODE_FILE, encoding='utf-8') as f:
+        api_ai_on = bool(json.load(f).get('api_ai', False))
+except Exception:
+    pass
+
 unified_mails = []
 unified_mail_fetched_at = ''
 try:
@@ -2527,6 +2558,8 @@ dashboard_html = (DASHBOARD_TEMPLATE
     .replace('###MAIL_UNCLEAR_SECTION###', unclear_mail_html)
     .replace('###MAIL_MAYBE_SPAM_SECTION###', maybe_spam_mail_html)
     .replace('###UNIFIED_MAIL_FETCHED###', f'取得: {unified_mail_fetched_at}')
+    .replace('###API_AI_CLASS###', 'api-ai-on' if api_ai_on else 'api-ai-off')
+    .replace('###API_AI_LABEL###', '🤖 API AI：オン' if api_ai_on else '🤖 API AI：オフ')
     .replace('###SCHEDULE_SECTION###', schedule_html)
     .replace('###CALENDAR_FETCHED###', f'取得: {calendar_fetched_at}')
     .replace('###KPI_SECTION###', kpi_html)

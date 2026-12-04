@@ -61,8 +61,31 @@ GMAIL_ACCOUNTS = {
     },
 }
 
-ANTHROPIC_API_KEY = os.environ['ANTHROPIC_API_KEY']
+ANTHROPIC_API_KEY = os.environ.get('ANTHROPIC_API_KEY', '')
 ANTHROPIC_MODEL    = os.environ.get('ANTHROPIC_MODEL', 'claude-haiku-4-5-20251001')
+
+# ── API AI オン/オフ（2026-12-04・ダッシュボードの「🤖 API AI」ボタンで切替） ──
+# ci_trigger/ai_mode.json の {"api_ai": true} のときだけ、ルール・キャッシュで確定しない
+# 新着メールをAnthropic API（haiku・従量課金）で判定する。
+# オフ（既定）のときは従来どおり pending_judgment.enc に積み、金坂PCの
+# /mail-check コマンド（Claude Code定額プラン）が判定して mail_judgment_cache.json に反映する。
+AI_MODE_FILE = os.path.join(WORKSPACE, 'ci_trigger', 'ai_mode.json')
+API_AI_BATCH = 20  # 1回のAPI呼び出しで判定する件数
+
+
+def load_api_ai_on():
+    try:
+        with open(AI_MODE_FILE, encoding='utf-8') as f:
+            on = bool(json.load(f).get('api_ai', False))
+    except Exception:
+        on = False
+    if on and not ANTHROPIC_API_KEY:
+        print('⚠️ API AIはオンだが ANTHROPIC_API_KEY が未設定のため、判定待ち（/mail-check）に回します')
+        return False
+    return on
+
+
+API_AI_ON = False  # main() で ai_mode.json から読み込む
 
 # claude-haiku-4-5 の公表単価目安（1Mトークンあたり、2026-07時点の把握）。
 # 為替・価格改定で変わり得るため、正確な金額は console.anthropic.com で必ず確認すること。
@@ -849,6 +872,27 @@ def judge_account(account_key, account_label, mails, rules, judgment_cache=None)
     undecided = still_undecided
     print(f'[{account_key}] ルールで確定{len(decided) - n_cached}件・判定キャッシュ{n_cached}件・AI判定が必要{len(undecided)}件')
 
+    if undecided and API_AI_ON:
+        # 🤖 API AI オン：Anthropic API で判定し、メール単位キャッシュに保存（同じメールは二度と送らない）。
+        # 失敗したバッチは判定待ち（/mail-check）に回す＝表示は必ず残す。
+        still = []
+        for i in range(0, len(undecided), API_AI_BATCH):
+            batch = undecided[i:i + API_AI_BATCH]
+            try:
+                text, usage = call_anthropic_judge_unified(account_label, batch)
+                log_cost(usage)
+                for mail, category, icon, title, sub, phishing, recommend in parse_unified_judge_output(text, batch):
+                    judgment_cache[f'{account_key}-{mail["id"]}'] = {'c': category, 'p': 1 if phishing else 0}
+                    if phishing and category == 'hide':
+                        category = 'action'
+                    elif category in _hide_categories_for(mail, account_rules):
+                        category = 'hide'
+                    decided.append((mail, category, icon, title, sub, phishing, recommend))
+            except Exception as e:
+                print(f'[{account_key}] API AI判定失敗 → 判定待ちに回します: {e}')
+                still.extend(batch)
+        undecided = still
+
     if undecided:
         # ⚠️ Anthropic API課金ゼロ化（2026-07-08）：以前はここで call_anthropic_judge_unified()
         # を呼んでいたが、クラウド側のAI判定を廃止。未判定メールは「⏳判定待ち」として
@@ -924,6 +968,9 @@ def main():
         ZIPYOGA_POP_SERVER, ZIPYOGA_POP_PORT, FETCH_N)
 
     # 3) 統合判定
+    global API_AI_ON
+    API_AI_ON = load_api_ai_on()
+    print(f'🤖 API AI: {"オン（Anthropic APIで判定）" if API_AI_ON else "オフ（未判定は /mail-check で判定）"}')
     rules = load_sender_rules()
     judgment_cache = load_judgment_cache()
     unified_mails = []
