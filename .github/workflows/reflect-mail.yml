@@ -2,6 +2,9 @@ name: reflect-mail
 
 on:
   workflow_dispatch: {}
+  # 30分ごとに自動でメール取得・仕分け（2026-12-04追加：手動ボタンだけだと見逃すため）
+  schedule:
+    - cron: '*/30 * * * *'
   push:
     paths:
       - 'ci_trigger/**'

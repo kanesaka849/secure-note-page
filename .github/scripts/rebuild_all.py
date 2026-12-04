@@ -1108,6 +1108,17 @@ async function reflectMail(){
 }
 // 🤖 API AI オン/オフ：ci_trigger/ai_mode.json をコミット（push起動でreflect-mailが走り、次回から反映）
 // オン＝Anthropic API（従量課金）で自動仕分け／オフ＝未判定は金坂PCの /mail-check（定額プラン）で仕分け
+// 📌 ショートカット作成：PC＝.urlファイルを保存（デスクトップに置けばダブルクリックで開く）／スマホ＝ホーム画面追加の手順
+function makeShortcut(){
+  const url='https://kanesaka849.github.io/secure-note-page/kanesaka-tasks.html';
+  const ua=navigator.userAgent;
+  if(/iPhone|iPad|iPod/.test(ua)){alert('iPhone：Safariで開き、下の「共有」ボタン→「ホーム画面に追加」を押してください。');return;}
+  if(/Android/.test(ua)){alert('Android：Chromeの右上「︙」→「ホーム画面に追加」を押してください。');return;}
+  const body='[InternetShortcut]'+String.fromCharCode(13,10)+'URL='+url+String.fromCharCode(13,10);
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type:'application/octet-stream'}));
+  a.download='金坂ダッシュボード.url';document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){alert('「金坂ダッシュボード.url」を保存しました。ダウンロードフォルダからデスクトップに移すと、ダブルクリックで開けます。');},300);
+}
 async function toggleApiAi(){
   const btn=document.getElementById('api-ai-btn');
   if(!GH_TOKEN){alert('GitHubトークンが設定されていません');return;}
@@ -1644,6 +1655,7 @@ function fallbackCopy(text,done){
   <div class="header-buttons">
     <button class="btn-header" id="reflect-mail-btn" onclick="reflectMail()" title="GitHub Actionsでメール反映を実行">🔄 メール反映</button>
     <button class="btn-header ###API_AI_CLASS###" id="api-ai-btn" onclick="toggleApiAi()" title="オン＝新着メールをAnthropic API（従量課金）で自動仕分け／オフ＝未判定は金坂PCで /mail-check を実行して仕分け（定額プラン）">###API_AI_LABEL###</button>
+    <button class="btn-header" onclick="makeShortcut()" title="このダッシュボードのショートカットを作ります（PC＝デスクトップ用ファイルを保存／スマホ＝ホーム画面に追加の手順を表示）">📌 ショートカット作成</button>
     <a class="btn-header" href="kanesaka-task-history.html" title="完了したタスクの履歴">📋 完了履歴</a>
     <a class="btn-header" href="kanesaka-mail-rules.html" title="送信元ルール・AI判断ロジックを確認">🔍 判定ルール</a>
     <button class="btn-header" onclick="top.location.href=top.location.pathname+'?_='+Date.now()" title="最新の状態に再読み込み（F5相当・キャッシュ回避）">🔃 更新</button>
